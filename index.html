@@ -370,7 +370,7 @@ function composeOnColor(src,mc,fill){
   const out=document.createElement('canvas');out.width=W0;out.height=H0;const og=out.getContext('2d');
   og.fillStyle='rgb('+fill.join(',')+')';og.fillRect(0,0,W0,H0);og.drawImage(person,0,0);return out;}
 </script>
-<script>/*!
+<script id="ortJs">/*!
  * ONNX Runtime Web v1.20.1
  * Copyright (c) Microsoft Corporation. All rights reserved.
  * Licensed under the MIT License.
@@ -439,22 +439,41 @@ function blurPatch(img,x0,y0,x1,y1,rw,rh,k){
   const c1=t1.getContext('2d');c1.imageSmoothingQuality='high';c1.drawImage(img,x0,y0,x1-x0,y1-y0,0,0,t1.width,t1.height);
   const t2=document.createElement('canvas');t2.width=Math.max(2,Math.round(rw/3));t2.height=Math.max(2,Math.round(rh/3));
   const c2=t2.getContext('2d');c2.imageSmoothingQuality='high';c2.drawImage(t1,0,0,t2.width,t2.height);return t2;}
+const PENBLUR=new WeakMap();
+function penBlurSrc(img,kImg){let m=PENBLUR.get(img);if(!m){m=new Map();PENBLUR.set(img,m);}
+  const key=Math.max(1,Math.round(kImg*2)/2);let c=m.get(key);if(c)return c;
+  const IW=img.width,IH=img.height,ms=Math.min(1,1400/Math.max(IW,IH));
+  const t1=document.createElement('canvas');t1.width=Math.max(2,Math.round(IW/key));t1.height=Math.max(2,Math.round(IH/key));
+  const c1=t1.getContext('2d');c1.imageSmoothingQuality='high';c1.drawImage(img,0,0,t1.width,t1.height);
+  const t2=document.createElement('canvas');t2.width=Math.max(2,Math.min(Math.round(IW*ms),Math.round(t1.width*Math.max(1,key*ms/3))));t2.height=Math.max(2,Math.round(t2.width*IH/IW));
+  const c2=t2.getContext('2d');c2.imageSmoothingQuality='high';c2.drawImage(t1,0,0,t2.width,t2.height);
+  if(m.size>6)m.delete(m.keys().next().value);m.set(key,t2);return t2;}
+function penMask(b,img,full){
+  const P=b.pts,IW=img.width,IH=img.height,ms=Math.min(1,1400/Math.max(IW,IH)),R=b.r,pad=R*1.6;
+  let M=b._m;
+  let fits=!!M&&M.ms===ms;if(fits)for(let i=Math.max(0,M.n-1);i<P.length;i++){const t=P[i];if(t.x-pad<M.x0||t.y-pad<M.y0||t.x+pad>M.x0+M.w/ms||t.y+pad>M.y0+M.h/ms){fits=false;break;}}
+  if(!fits||full){let a=1e9,bb=1e9,cc=-1e9,d=-1e9;for(const t of P){a=Math.min(a,t.x);bb=Math.min(bb,t.y);cc=Math.max(cc,t.x);d=Math.max(d,t.y);}
+    const grow=full?0:R*4,x0=Math.max(0,a-pad-grow),y0=Math.max(0,bb-pad-grow),x1=Math.min(IW,cc+pad+grow),y1=Math.min(IH,d+pad+grow);
+    const cv0=document.createElement('canvas');cv0.width=Math.max(1,Math.ceil((x1-x0)*ms));cv0.height=Math.max(1,Math.ceil((y1-y0)*ms));
+    M=b._m={cv:cv0,g:cv0.getContext('2d'),x0,y0,w:cv0.width,h:cv0.height,ms,n:0};}
+  const g=M.g,Rs=R*ms;g.lineCap='round';g.lineJoin='round';g.strokeStyle='#000';g.lineWidth=Rs*1.7;g.shadowColor='#000';g.shadowBlur=Rs*0.35;
+  const X=t=>(t.x-M.x0)*ms,Y=t=>(t.y-M.y0)*ms;
+  if(M.n===0){g.beginPath();g.moveTo(X(P[0]),Y(P[0]));for(let i=1;i<P.length;i++)g.lineTo(X(P[i]),Y(P[i]));if(P.length===1)g.lineTo(X(P[0])+0.01,Y(P[0]));g.stroke();}
+  else if(P.length>M.n){g.beginPath();g.moveTo(X(P[M.n-1]),Y(P[M.n-1]));for(let i=M.n;i<P.length;i++)g.lineTo(X(P[i]),Y(P[i]));g.stroke();}
+  let dirty=null;if(M.n>0&&P.length>M.n){let a=1e9,bb=1e9,cc=-1e9,d=-1e9;for(let i=M.n-1;i<P.length;i++){a=Math.min(a,X(P[i]));bb=Math.min(bb,Y(P[i]));cc=Math.max(cc,X(P[i]));d=Math.max(d,Y(P[i]));}
+    const e=Rs*1.6+4;dirty=[Math.max(0,Math.floor(a-e)),Math.max(0,Math.floor(bb-e)),0,0];dirty[2]=Math.min(M.w,Math.ceil(cc+e))-dirty[0];dirty[3]=Math.min(M.h,Math.ceil(d+e))-dirty[1];}
+  M.n=P.length;M.dirty=dirty;return M;}
 function penRegion(g,img,b,dx,dy,sc){
-  const P=b.pts;if(!P.length)return;let c=b._c;
-  if(!c||c.sc!==sc||c.src!==img||c.n!==P.length){
-    let a=1e9,bb=1e9,cc=-1e9,d=-1e9;for(const q of P){a=Math.min(a,q.x);bb=Math.min(bb,q.y);cc=Math.max(cc,q.x);d=Math.max(d,q.y);}
-    const pad=b.r*1.5,x0=Math.max(0,a-pad),y0=Math.max(0,bb-pad),x1=Math.min(img.width,cc+pad),y1=Math.min(img.height,d+pad);
-    if(x1-x0<1||y1-y0<1){b._c=null;return;}
-    const rw=Math.max(2,Math.round((x1-x0)*sc)),rh=Math.max(2,Math.round((y1-y0)*sc));
-    const out=document.createElement('canvas');out.width=rw;out.height=rh;const o=out.getContext('2d');
-    o.imageSmoothingEnabled=true;o.imageSmoothingQuality='high';o.drawImage(blurPatch(img,x0,y0,x1,y1,rw,rh,b.k),0,0,rw,rh);
-    const m=document.createElement('canvas');m.width=rw;m.height=rh;const mg=m.getContext('2d'),R=b.r*sc;
-    mg.lineCap='round';mg.lineJoin='round';mg.strokeStyle='#000';mg.lineWidth=R*1.7;mg.shadowColor='#000';mg.shadowBlur=R*0.35;
-    mg.beginPath();P.forEach((q,i)=>{const X=(q.x-x0)*sc,Y=(q.y-y0)*sc;if(i)mg.lineTo(X,Y);else mg.moveTo(X,Y);});
-    if(P.length===1)mg.lineTo((P[0].x-x0)*sc+0.01,(P[0].y-y0)*sc);mg.stroke();
-    o.globalCompositeOperation='destination-in';o.drawImage(m,0,0);
-    c=b._c={sc,src:img,n:P.length,cv:out,x0,y0,w:(x1-x0)*sc,h:(y1-y0)*sc};}
-  g.save();g.imageSmoothingEnabled=true;g.drawImage(c.cv,dx+c.x0*sc,dy+c.y0*sc,c.w,c.h);g.restore();}
+  if(!b.pts.length)return;if(!b.kImg)b.kImg=b.k/sc;
+  let M=b._m,upd=false;if(!M||M.n!==b.pts.length||b._done!==b._fin){const M0=M;M=penMask(b,img,b._fin&&b._done!==b._fin);b._done=b._fin;upd=true;if(M!==M0)M.dirty=null;}
+  const fresh=!b._cv||b._src!==img||b._cv.width!==M.w||b._cv.height!==M.h;
+  if(fresh||upd){if(fresh){b._cv=document.createElement('canvas');b._cv.width=M.w;b._cv.height=M.h;}
+    const c=b._cv,o=c.getContext('2d'),bs=penBlurSrc(img,b.kImg),fx=bs.width/img.width,fy=bs.height/img.height,r=(!fresh&&M.dirty)||[0,0,M.w,M.h];
+    if(r[2]>0&&r[3]>0){o.save();o.beginPath();o.rect(r[0],r[1],r[2],r[3]);o.clip();o.clearRect(r[0],r[1],r[2],r[3]);
+      o.globalCompositeOperation='source-over';o.imageSmoothingEnabled=true;o.drawImage(bs,(M.x0+r[0]/M.ms)*fx,(M.y0+r[1]/M.ms)*fy,r[2]/M.ms*fx,r[3]/M.ms*fy,r[0],r[1],r[2],r[3]);
+      o.globalCompositeOperation='destination-in';o.drawImage(M.cv,r[0],r[1],r[2],r[3],r[0],r[1],r[2],r[3]);o.restore();}
+    b._src=img;}
+  g.save();g.imageSmoothingEnabled=true;g.drawImage(b._cv,dx+M.x0*sc,dy+M.y0*sc,M.w/M.ms*sc,M.h/M.ms*sc);g.restore();}
 function blurRegion(g,img,b,dx,dy,sc){
   if(b.pen){penRegion(g,img,b,dx,dy,sc);return;}
   const el=b.shape==='ellipse';
@@ -462,10 +481,8 @@ function blurRegion(g,img,b,dx,dy,sc){
   const x0=Math.max(0,b.x),y0=Math.max(0,b.y),x1=Math.min(img.width,b.x+b.w),y1=Math.min(img.height,b.y+b.h);
   if(x1-x0<2||y1-y0<2)return;
   const rx=dx+x0*sc,ry=dy+y0*sc,rw=(x1-x0)*sc,rh=(y1-y0)*sc,k=+document.getElementById('blurAmt').value;
-  const t1=document.createElement('canvas');t1.width=Math.max(2,Math.round(rw/k));t1.height=Math.max(2,Math.round(rh/k));
-  const c1=t1.getContext('2d');c1.imageSmoothingQuality='high';c1.drawImage(img,x0,y0,x1-x0,y1-y0,0,0,t1.width,t1.height);
-  const t2=document.createElement('canvas');t2.width=Math.max(2,Math.round(rw/3));t2.height=Math.max(2,Math.round(rh/3));
-  const c2=t2.getContext('2d');c2.imageSmoothingQuality='high';c2.drawImage(t1,0,0,t2.width,t2.height);
+  const key=[x0,y0,x1,y1,Math.round(rw),Math.round(rh),k].join(',');
+  if(!b._bc||b._bc.key!==key||b._bc.src!==img)b._bc={key,src:img,cv:blurPatch(img,x0,y0,x1,y1,rw,rh,k)};const t2=b._bc.cv;
   g.save();if(el){boxPath(g,b,dx,dy,sc);g.clip();}g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(t2,rx,ry,rw,rh);g.restore();
 }
 function logoRect(){const k=+$('#logoSize').value,vert=logoPos==='free'?logoVert:logoPos==='cr',img=vert?wm:WMH;
@@ -475,6 +492,11 @@ function logoRect(){const k=+$('#logoSize').value,vert=logoPos==='free'?logoVert
   else{x=vert||logoPos[1]==='r'?W-41-w:41;y=vert?Math.round(H/2-h/2):logoPos[0]==='t'?SAFE()+40:H-SAFE()-40-h;}
   return{img,x,y,w,h,vert};}
 function inLogo(p,pad){const L=logoRect();return L&&p.x>=L.x-pad&&p.x<=L.x+L.w+pad&&p.y>=L.y-pad&&p.y<=L.y+L.h+pad?L:null;}
+function drawPhoto(g,st,src,dx,dy,dw,dh){const w=Math.round(dw),h=Math.round(dh);
+  if(w>=src.width||w*h>9e6){g.drawImage(src,dx,dy,dw,dh);return;}
+  let c=st._disp;if(!c||c._src!==src||c.width!==w||c.height!==h){if(pinch){g.drawImage(src,dx,dy,dw,dh);return;}
+    c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(src,0,0,w,h);c._src=src;st._disp=c;}
+  g.drawImage(c,dx,dy,dw,dh);}
 function draw(g,opts){
   opts=opts||{};
   g.clearRect(0,0,W,H);
@@ -494,11 +516,11 @@ function draw(g,opts){
         if(st.proc&&normTarget){g.fillStyle='rgb('+normTarget.join(',')+')';g.fillRect(s.x,s.y,s.w,s.h);}
         if(gapFill==='blur'&&(dw<s.w-1||dh<s.h-1)){if(st.bbSrc!==src){const t=document.createElement('canvas'),m=48/Math.max(src.width,src.height);t.width=Math.max(2,Math.round(src.width*m));t.height=Math.max(2,Math.round(src.height*m));const tg=t.getContext('2d');tg.imageSmoothingQuality='high';tg.drawImage(src,0,0,t.width,t.height);st.bb=t;st.bbSrc=src;}
           const cs=Math.max(s.w/st.bb.width,s.h/st.bb.height),bw=st.bb.width*cs,bh=st.bb.height*cs;g.save();g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(st.bb,s.x+(s.w-bw)/2,s.y+(s.h-bh)/2,bw,bh);g.fillStyle='rgba(0,0,0,.25)';g.fillRect(s.x,s.y,s.w,s.h);g.restore();}
-        g.drawImage(src,dx,dy,dw,dh);
+        drawPhoto(g,st,src,dx,dy,dw,dh);
         for(const b of (st.blurs||[])) blurRegion(g,src,b,dx,dy,sc);
         if(opts.placeholders&&alignMode&&alignPts[slot])alignPts[slot].forEach((q,n)=>{const X=dx+q.x*sc,Y=dy+q.y*sc;g.save();g.lineWidth=4;g.strokeStyle='#000';g.beginPath();g.arc(X,Y,16,0,7);g.stroke();g.lineWidth=2;g.strokeStyle='#3cf';g.beginPath();g.arc(X,Y,16,0,7);g.moveTo(X-26,Y);g.lineTo(X+26,Y);g.moveTo(X,Y-26);g.lineTo(X,Y+26);g.stroke();g.fillStyle='#3cf';g.font='600 22px Inter, Arial, sans-serif';g.fillText(String(n+1),X+20,Y-20);g.restore();});
         if(opts.placeholders&&blurMode)for(const b of (st.blurs||[])){if(b.pen)continue;g.save();g.setLineDash([8,6]);g.lineWidth=2;g.strokeStyle='rgba(255,255,255,.85)';if(b.shape==='ellipse'){boxPath(g,b,dx,dy,sc);g.stroke();}else g.strokeRect(dx+b.x*sc,dy+b.y*sc,b.w*sc,b.h*sc);g.setLineDash([]);g.fillStyle='#fff';g.fillRect(dx+(b.x+b.w)*sc-8,dy+(b.y+b.h)*sc-8,16,16);g.restore();}
-        if(opts.placeholders&&eraseStroke&&eraseStroke.slot===slot){const E=eraseStroke;g.save();g.lineCap='round';g.lineJoin='round';g.strokeStyle='rgba(255,70,130,.5)';g.lineWidth=2*E.r*sc;g.beginPath();E.pts.forEach((q,i)=>{const X=dx+q.x*sc,Y=dy+q.y*sc;if(i)g.lineTo(X,Y);else g.moveTo(X,Y);});if(E.pts.length===1)g.lineTo(dx+E.pts[0].x*sc+0.01,dy+E.pts[0].y*sc);g.stroke();g.restore();}
+        if(opts.placeholders)for(const E of [eraseStroke,...eraseQ])if(E&&E.slot===slot){g.save();g.lineCap='round';g.lineJoin='round';g.strokeStyle='rgba(255,70,130,.5)';g.lineWidth=2*E.r*sc;g.beginPath();E.pts.forEach((q,i)=>{const X=dx+q.x*sc,Y=dy+q.y*sc;if(i)g.lineTo(X,Y);else g.moveTo(X,Y);});if(E.pts.length===1)g.lineTo(dx+E.pts[0].x*sc+0.01,dy+E.pts[0].y*sc);g.stroke();g.restore();}
         if(drawing&&drawing.slot===slot){const r=drawing,rx0=Math.min(r.x0,r.x1),ry0=Math.min(r.y0,r.y1),rw0=Math.abs(r.x1-r.x0),rh0=Math.abs(r.y1-r.y0);g.save();g.setLineDash([10,8]);g.lineWidth=3;g.strokeStyle='#fff';if(blurShape==='ellipse'){g.beginPath();g.ellipse(rx0+rw0/2,ry0+rh0/2,rw0/2,rh0/2,0,0,Math.PI*2);g.stroke();}else g.strokeRect(rx0,ry0,rw0,rh0);g.restore();}
       }else if(opts.placeholders){
         g.fillStyle='#161616';g.fillRect(s.x,s.y,s.w,s.h);
@@ -533,16 +555,19 @@ function draw(g,opts){
     g.drawImage(logoColor==='black'?tintBlack(L.img):L.img,L.x,L.y,L.w,L.h);g.restore();}}
 }
 const paneA=document.createElement('canvas'),paneB=document.createElement('canvas');
-const render=()=>{if(animPlaying)return;
+let rq=0;const render=()=>{if(!rq)rq=requestAnimationFrame(()=>{rq=0;renderNow();});};
+const renderNow=()=>{if(animPlaying)return;
   if(layout!=='anim'){if(cv.width!==W)cv.width=W;if(cv.height!==H)cv.height=H;draw(ctx,{placeholders:true});return;}
   if(cv.width!==2*W+AG)cv.width=2*W+AG;if(cv.height!==H)cv.height=H;
   for(const [c,sl] of [[paneA,'before'],[paneB,'after']]){c.width=W;c.height=H;draw(c.getContext('2d'),{placeholders:true,slots:[sl],label:sl,ghost:sl==='after'});}
   ctx.clearRect(0,0,cv.width,cv.height);ctx.drawImage(paneA,0,0);ctx.drawImage(paneB,W+AG,0);};
 
+function fitPhoto(img){const L=2600,m=L/Math.max(img.naturalWidth||img.width,img.naturalHeight||img.height);if(m>=1)return img;
+  const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*m);c.height=Math.round(img.naturalHeight*m);const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(img,0,0,c.width,c.height);return c;}
 function load(slot,file){
   if(!file||!file.type.startsWith('image/')){statusEl.textContent='That file isn’t an image. Choose a JPG, PNG, or HEIC export.';return;}
   const url=URL.createObjectURL(file),img=new Image();
-  img.onload=()=>{state[slot]={img,zoom:1,ox:0,oy:0,blurs:[]};sync(slot);statusEl.textContent='';if(normOn||bgFill)normalize();else render();};
+  img.onload=()=>{const img2=fitPhoto(img);state[slot]={img:img2,zoom:1,ox:0,oy:0,blurs:[]};sync(slot);statusEl.textContent='';if(normOn||bgFill)normalize();else render();};
   img.onerror=()=>{statusEl.textContent='This image couldn’t be opened. Try exporting it as JPG first.';};
   img.src=url;
 }
@@ -600,10 +625,9 @@ cv.addEventListener('pointerdown',e=>{
     if(logoPos!=='free'){logoVert=L.vert;logoFree={x:L.x,y:L.y};logoPos='free';document.querySelectorAll('[data-logo]').forEach(x=>x.setAttribute('aria-pressed','false'));}return;}}
   {const side=inMargin(p);if(side){skipClick=true;marginDrag={x:p.x,side,m0:MW[layout]};return;}}
   const slot=slotAt(p.x,p.y);if(!state[slot])return;
-  if(eraseMode&&eraseBusy){statusEl.textContent='Still erasing… one moment.';return;}
   if(eraseMode){const sl=slotIn(p.x,p.y);if(!sl||!state[sl])return;const g=geom(sl);
     eraseStroke={slot:sl,pts:[{x:(p.x-g.dx)/g.sc,y:(p.y-g.dy)/g.sc}],r:(+$('#eraseSize').value)/2/g.sc};penHover=p;render();return;}
-  if(penMode){const sl=slotIn(p.x,p.y);if(!sl||!state[sl])return;const g=geom(sl),b={pen:true,pts:[{x:(p.x-g.dx)/g.sc,y:(p.y-g.dy)/g.sc}],r:(+$('#penSize').value)/2/g.sc,k:+$('#penAmt').value};
+  if(penMode){const sl=slotIn(p.x,p.y);if(!sl||!state[sl])return;const g=geom(sl),b={pen:true,pts:[{x:(p.x-g.dx)/g.sc,y:(p.y-g.dy)/g.sc}],r:(+$('#penSize').value)/2/g.sc,k:+$('#penAmt').value,kImg:(+$('#penAmt').value)/g.sc};
     state[sl].blurs.push(b);histPush(sl,b);penStroke={slot:sl,b};penHover=p;render();return;}
   const hit=hitBlur(p.x,p.y,e.pointerType==='touch'?36:18);if(hit){moving={...hit,x:p.x,y:p.y};return;}
   if(blurMode){drawing={slot,x0:p.x,y0:p.y,x1:p.x,y1:p.y};return;}
@@ -635,9 +659,8 @@ cv.addEventListener('pointermove',e=>{
 const end=e=>{
   if(e&&e.pointerId!==undefined)ptrs.delete(e.pointerId);
   if(pinch){if(ptrs.size<2)pinch=null;return;}
-  if(eraseStroke){const es=eraseStroke;eraseStroke=null;downAt=null;if(e&&e.pointerType!=='mouse')penHover=null;eraseBusy=true;statusEl.textContent=aiSess?'Erasing…':'Loading the AI eraser (first time only)…';render();
-    setTimeout(async()=>{try{await doErase(es);}catch(err){console.error(err);statusEl.textContent='Couldn’t erase that area. Try a smaller stroke.';render();}finally{eraseBusy=false;}},30);return;}
-  if(penStroke){penStroke=null;downAt=null;if(e&&e.pointerType!=='mouse')penHover=null;render();return;}
+  if(eraseStroke){const es=eraseStroke;eraseStroke=null;downAt=null;if(e&&e.pointerType!=='mouse')penHover=null;eraseQ.push(es);eraseStatus();render();runEraseQ();return;}
+  if(penStroke){penStroke.b._fin=(penStroke.b._fin||0)+1;penStroke=null;downAt=null;if(e&&e.pointerType!=='mouse')penHover=null;render();return;}
   if(logoDrag){logoDrag=null;downAt=null;return;}
   if(marginDrag){marginDrag=null;downAt=null;return;}
   const p=e?toCanvas(e):null,tap=!!(downAt&&p&&Math.hypot(p.x-downAt.x,p.y-downAt.y)<10&&Date.now()-downAt.t<500);downAt=null;
@@ -663,41 +686,76 @@ $('#eraseSize').addEventListener('input',()=>{if(eraseMode&&!penHover){const s=S
 let aiSess=null,aiLoading=null,aiWarned=false,eraseBusy=false;
 const b64bytes=async t=>new Uint8Array(await (await fetch('data:application/octet-stream;base64,'+t.trim())).arrayBuffer());
 async function aiAsset(id,files){const el=document.getElementById(id);if(el)return b64bytes(el.textContent);
-  const parts=[];for(const f of files){const r=await fetch(f);if(!r.ok)throw new Error('missing '+f);parts.push(new Uint8Array(await r.arrayBuffer()));}
+  const parts=await Promise.all(files.map(async f=>{const r=await fetch(f);if(!r.ok)throw new Error('missing '+f);return new Uint8Array(await r.arrayBuffer());}));
   const out=new Uint8Array(parts.reduce((a,x)=>a+x.length,0));let o=0;for(const x of parts){out.set(x,o);o+=x.length;}return out;}
+let aiWorker=null,aiReady=false,aiJobs=new Map(),aiJobId=0;
+const AI_WORKER=`self.onmessage=async e=>{const d=e.data;
+ if(d.type==='init'){try{ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmBinary=d.wasm;ort.env.wasm.wasmPaths={mjs:d.glueUrl};
+   self.sess=await ort.InferenceSession.create(d.model,{executionProviders:['wasm'],graphOptimizationLevel:'all'});postMessage({type:'ready'});
+   const S=64,m=new Uint8Array(S*S).fill(255);for(let i=0;i<S*S;i+=5)m[i]=0;await self.sess.run({image:new ort.Tensor('uint8',new Uint8Array(3*S*S).fill(128),[1,3,S,S]),mask:new ort.Tensor('uint8',m,[1,1,S,S])});
+  }catch(err){postMessage({type:'error',msg:String(err&&err.message||err)});}}
+ else if(d.type==='run'){try{const r=await self.sess.run({image:new ort.Tensor('uint8',d.img,[1,3,d.h,d.w]),mask:new ort.Tensor('uint8',d.mask,[1,1,d.h,d.w])});const o=r[Object.keys(r)[0]].data;postMessage({type:'done',id:d.id,out:o},[o.buffer]);}
+  catch(err){postMessage({type:'done',id:d.id,error:String(err&&err.message||err)});}}};`;
+function startAIWorker(wasm,model,glueUrl){return new Promise((res,rej)=>{
+  const ortEl=document.getElementById('ortJs');if(!ortEl||typeof Worker==='undefined')return rej(new Error('no worker'));
+  let w;try{w=new Worker(URL.createObjectURL(new Blob([ortEl.textContent,'\n;',AI_WORKER],{type:'text/javascript'})));}catch(err){return rej(err);}
+  const to=setTimeout(()=>{w.terminate();rej(new Error('worker timeout'));},90000);
+  w.onmessage=e=>{const d=e.data;if(d.type==='ready'){clearTimeout(to);aiWorker=w;res();}
+    else if(d.type==='error'){clearTimeout(to);w.terminate();rej(new Error(d.msg));}
+    else if(d.type==='done'){const j=aiJobs.get(d.id);aiJobs.delete(d.id);if(j)d.error?j.rej(new Error(d.error)):j.res(d.out);}};
+  w.onerror=ev=>{clearTimeout(to);w.terminate();rej(new Error(ev.message||'worker error'));};
+  w.postMessage({type:'init',glueUrl,wasm,model});});}
+async function aiRun(img,mask,w,h){
+  if(aiWorker){const id=++aiJobId;return new Promise((res,rej)=>{aiJobs.set(id,{res,rej});aiWorker.postMessage({type:'run',id,img,mask,w,h},[img.buffer,mask.buffer]);});}
+  const r=await aiSess.run({image:new ort.Tensor('uint8',img,[1,3,h,w]),mask:new ort.Tensor('uint8',mask,[1,1,h,w])});return r[Object.keys(r)[0]].data;}
 function loadAI(){if(aiLoading)return aiLoading;
   aiLoading=(async()=>{if(!window.ort)throw new Error('AI runtime missing');
-    ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmBinary=await aiAsset('aiWasm',[1,2,3].map(i=>'magic-erase-runtime-0'+i+'.bin'));
-    ort.env.wasm.wasmPaths={mjs:URL.createObjectURL(new Blob([await b64bytes($('#aiGlue').textContent)],{type:'text/javascript'}))};
+    const wasm0=await aiAsset('aiWasm',[1,2,3].map(i=>'magic-erase-runtime-0'+i+'.bin'));
+    const glueUrl=URL.createObjectURL(new Blob([await b64bytes($('#aiGlue').textContent)],{type:'text/javascript'}));
     const model=await aiAsset('aiModel',[1,2,3,4,5,6,7].map(i=>'magic-erase-part-0'+i+'.bin'));
-    aiSess=await ort.InferenceSession.create(model,{executionProviders:['wasm'],graphOptimizationLevel:'all'});return aiSess;})();
+    for(const gu of [glueUrl,'data:text/javascript;base64,'+$('#aiGlue').textContent.trim()]){try{await startAIWorker(wasm0,model,gu);aiReady=true;return true;}catch(err){console.info('AI worker attempt failed:',err&&err.message);}}
+    console.warn('AI worker unavailable, using main thread');
+    ort.env.wasm.numThreads=1;ort.env.wasm.proxy=false;ort.env.wasm.wasmBinary=wasm0;ort.env.wasm.wasmPaths={mjs:glueUrl};
+    aiSess=await ort.InferenceSession.create(model,{executionProviders:['wasm'],graphOptimizationLevel:'all'});aiReady=true;return true;})();
   aiLoading.catch(err=>console.warn('AI eraser unavailable:',err));return aiLoading;}
 function strokeOn(g,P,ox,oy,k,lw){g.lineCap='round';g.lineJoin='round';g.lineWidth=lw;g.beginPath();P.forEach((q,i)=>{const X=(q.x-ox)*k,Y=(q.y-oy)*k;if(i)g.lineTo(X,Y);else g.moveTo(X,Y);});if(P.length===1)g.lineTo((P[0].x-ox)*k+0.01,(P[0].y-oy)*k);g.stroke();}
 async function doEraseAI(es){
-  const st=state[es.slot];if(!st)return;const im=st.img,IW=im.width,IH=im.height,P=es.pts,r=es.r*1.12;
-  let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const q of P){a=Math.min(a,q.x);b=Math.min(b,q.y);c=Math.max(c,q.x);d=Math.max(d,q.y);}
-  a-=r;b-=r;c+=r;d+=r;const side=Math.max(c-a,d-b),pad=Math.max(48,side*0.9);
+  const st=state[es.slot];if(!st)return;const im=st.img,IW=im.width,IH=im.height,SS=es.group||[es];
+  let a=1e9,b=1e9,c=-1e9,d=-1e9,side=0;for(const S of SS){const r=S.r*1.12;let a1=1e9,b1=1e9,c1=-1e9,d1=-1e9;for(const q of S.pts){a1=Math.min(a1,q.x);b1=Math.min(b1,q.y);c1=Math.max(c1,q.x);d1=Math.max(d1,q.y);}
+    a=Math.min(a,a1-r);b=Math.min(b,b1-r);c=Math.max(c,c1+r);d=Math.max(d,d1+r);side=Math.max(side,c1-a1+2*r,d1-b1+2*r);}
+  const pad=Math.max(48,side*0.6);
   const x0=Math.max(0,Math.floor(a-pad)),y0=Math.max(0,Math.floor(b-pad)),x1=Math.min(IW,Math.ceil(c+pad)),y1=Math.min(IH,Math.ceil(d+pad)),cw=x1-x0,ch=y1-y0;
   if(cw<8||ch<8)return;
-  const k=Math.min(1,1024/Math.max(cw,ch)),tw=Math.max(8,Math.round(cw*k)),th=Math.max(8,Math.round(ch*k));
+  const k=Math.min(1,512/Math.max(cw,ch)),tw=Math.max(8,Math.round(cw*k)),th=Math.max(8,Math.round(ch*k));
   const tc=document.createElement('canvas');tc.width=tw;tc.height=th;const tg=tc.getContext('2d',{willReadFrequently:true});tg.imageSmoothingQuality='high';tg.drawImage(im,x0,y0,cw,ch,0,0,tw,th);
   const px=tg.getImageData(0,0,tw,th).data,n=tw*th,inp=new Uint8Array(3*n);for(let i=0;i<n;i++){inp[i]=px[4*i];inp[n+i]=px[4*i+1];inp[2*n+i]=px[4*i+2];}
-  const mc=document.createElement('canvas');mc.width=tw;mc.height=th;const mg=mc.getContext('2d',{willReadFrequently:true});mg.strokeStyle='#000';strokeOn(mg,P,x0,y0,k,2*r*k+4);
+  const mc=document.createElement('canvas');mc.width=tw;mc.height=th;const mg=mc.getContext('2d',{willReadFrequently:true});mg.strokeStyle='#000';for(const S of SS)strokeOn(mg,S.pts,x0,y0,k,2*S.r*1.12*k+4);
   const ma=mg.getImageData(0,0,tw,th).data,msk=new Uint8Array(n);for(let i=0;i<n;i++)msk[i]=ma[4*i+3]>10?0:255;
-  const res=await aiSess.run({image:new ort.Tensor('uint8',inp,[1,3,th,tw]),mask:new ort.Tensor('uint8',msk,[1,1,th,tw])});
-  const o=res[Object.keys(res)[0]].data,oc=document.createElement('canvas');oc.width=tw;oc.height=th;const og=oc.getContext('2d'),oi=og.createImageData(tw,th);
+  const o=await aiRun(inp,msk,tw,th),oc=document.createElement('canvas');oc.width=tw;oc.height=th;const og=oc.getContext('2d'),oi=og.createImageData(tw,th);
   for(let i=0;i<n;i++){oi.data[4*i]=o[i];oi.data[4*i+1]=o[n+i];oi.data[4*i+2]=o[2*n+i];oi.data[4*i+3]=255;}og.putImageData(oi,0,0);
   // paste back at full resolution, only inside a softly feathered copy of the stroke
   const L=document.createElement('canvas');L.width=cw;L.height=ch;const lg=L.getContext('2d');lg.imageSmoothingQuality='high';lg.drawImage(oc,0,0,cw,ch);
-  const fm=document.createElement('canvas');fm.width=cw;fm.height=ch;const fg=fm.getContext('2d');fg.strokeStyle='#000';fg.shadowColor='#000';fg.shadowBlur=Math.max(2,r*0.15);strokeOn(fg,P,x0,y0,1,2*r+2/k);
+  const fm=document.createElement('canvas');fm.width=cw;fm.height=ch;const fg=fm.getContext('2d');fg.strokeStyle='#000';fg.shadowColor='#000';for(const S of SS){const r=S.r*1.12;fg.shadowBlur=Math.max(2,r*0.15);strokeOn(fg,S.pts,x0,y0,1,2*r+2/k);}
   lg.globalCompositeOperation='destination-in';lg.drawImage(fm,0,0);
   const nc=document.createElement('canvas');nc.width=IW;nc.height=IH;const ng=nc.getContext('2d');ng.drawImage(im,0,0);ng.drawImage(L,x0,y0);
-  eraseHist.push({slot:es.slot,st,prev:im,next:nc});if(st.orig===im)st.orig=nc;setSlotImg(es.slot,st,nc);}
+  eraseHist.push({slot:es.slot,st,prev:im,next:nc});if(eraseHist.length>12)eraseHist.shift();if(st.orig===im)st.orig=nc;setSlotImg(es.slot,st,nc);}
+const eraseQ=[];
+function eraseStatus(){const n=eraseQ.length;statusEl.textContent=!n?'':!aiReady?'Loading the AI eraser (first time only)…':n>1?'Erasing… '+n+' spots to go':'Erasing…';}
+async function runEraseQ(){if(eraseBusy)return;eraseBusy=true;
+  try{while(eraseQ.length){eraseStatus();const first=eraseQ[0],grp=[first];
+      if(aiReady){const bb=S=>{let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const q of S.pts){a=Math.min(a,q.x-S.r);b=Math.min(b,q.y-S.r);c=Math.max(c,q.x+S.r);d=Math.max(d,q.y+S.r);}return[a,b,c,d];};
+        let U=bb(first);const st0=state[first.slot],lim=st0?Math.max(st0.img.width,st0.img.height)*0.3:0;
+        for(let i=1;i<eraseQ.length;i++){const S=eraseQ[i];if(S.slot!==first.slot)continue;const B=bb(S),N=[Math.min(U[0],B[0]),Math.min(U[1],B[1]),Math.max(U[2],B[2]),Math.max(U[3],B[3])];
+          if(Math.max(N[2]-N[0],N[3]-N[1])<=lim){U=N;grp.push(S);}}}
+      const job=grp.length>1?{slot:first.slot,pts:first.pts,r:first.r,group:grp}:first;
+      try{await doErase(job);}catch(err){console.error(err);statusEl.textContent='Couldn’t erase that area. Try a smaller stroke.';}
+      for(const S of grp){const i=eraseQ.indexOf(S);if(i>=0)eraseQ.splice(i,1);}render();}}
+  finally{eraseBusy=false;if(!eraseQ.length&&/^Erasing|^Loading the AI/.test(statusEl.textContent))statusEl.textContent='';}}
 async function doErase(es){
   let ok=false;try{await loadAI();ok=true;}catch(err){}
-  if(ok){statusEl.textContent='Erasing…';await doEraseAI(es);statusEl.textContent='';return;}
+  if(ok){eraseStatus();await doEraseAI(es);return;}
   doEraseClassic(es);statusEl.textContent=aiWarned?'':'The AI eraser isn’t available in this copy, so a basic erase was used. Use the installed version for AI erase.';aiWarned=true;}
-function setSlotImg(sl,st,img){Object.assign(st,{img,bg:null,matte:null,matteFailed:false,proc:null,bb:null,bbSrc:null});if(normOn||bgFill)normalize();else render();}
+function setSlotImg(sl,st,img){const keep=st.matte&&st.img&&st.img.width===img.width&&st.img.height===img.height;Object.assign(st,{img,bg:null,proc:null,bb:null,bbSrc:null});if(!keep)Object.assign(st,{matte:null,matteFailed:false});if(normOn||bgFill)normalize();else render();}
 $('#eraseUndo').addEventListener('click',()=>{while(eraseHist.length){const h=eraseHist.pop();if(state[h.slot]===h.st&&h.st.img===h.next){if(h.st.orig===h.next)h.st.orig=h.prev;setSlotImg(h.slot,h.st,h.prev);return;}}});
 // ---------- magic erase: healing fill from nearby matching skin
 function pushPull(V,Wt,w,h){
